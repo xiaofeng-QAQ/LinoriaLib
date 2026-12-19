@@ -54,7 +54,7 @@ local Labels = {}
 local Buttons = {}
 local Dialogues = {}
 
-local RowHeight = IsMobile and 24 or 20
+local RowHeight = IsMobile and 28 or 20
 local ElementGap = 5
 local KeyPickers = {}
 
@@ -395,6 +395,22 @@ function Library:GetDarkerColor(Color, Add)
     return Color3.fromHSV(H, S, math.clamp(V - (Add or 0.2), 0, 1))
 end
 
+function Library:GetViewportSize()
+    local Camera = workspace.CurrentCamera
+
+    if Camera then
+        local Success, Size = pcall(function()
+            return Camera.ViewportSize
+        end)
+
+        if Success and typeof(Size) == "Vector2" and Size.X > 0 and Size.Y > 0 then
+            return Size
+        end
+    end
+
+    return Vector2.new(1280, 720)
+end
+
 local function GetMousePosition(Input)
     if Input and Input.UserInputType == Enum.UserInputType.Touch then
         return Input.Position
@@ -430,6 +446,59 @@ function Library:MouseIsOverFrame(Frame, Input)
         and Position.Y >= AbsPos.Y and Position.Y <= AbsPos.Y + AbsSize.Y
 end
 
+function Library:ConnectTap(Instance, Callback, Threshold)
+    Threshold = Threshold or (IsMobile and 14 or 8)
+
+    local StartPosition = nil
+    local Pending = false
+
+    Instance.InputBegan:Connect(function(Input)
+        if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        if not Instance.Visible then
+            return
+        end
+
+        StartPosition = Input.Position
+        Pending = true
+    end)
+
+    Instance.InputChanged:Connect(function(Input)
+        if not Pending or not StartPosition then
+            return
+        end
+
+        if Input.UserInputType ~= Enum.UserInputType.MouseMovement and Input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        if (Input.Position - StartPosition).Magnitude > Threshold then
+            Pending = false
+        end
+    end)
+
+    Instance.InputEnded:Connect(function(Input)
+        if not Pending or not StartPosition then
+            return
+        end
+
+        if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        local Distance = (Input.Position - StartPosition).Magnitude
+
+        Pending = false
+        StartPosition = nil
+
+        if Distance <= Threshold then
+            Callback(Input)
+        end
+    end)
+end
+
 local TooltipState = {
     Active = nil,
     X = 0,
@@ -443,7 +512,7 @@ local function PlaceTooltip()
         return
     end
 
-    local Viewport = workspace.CurrentCamera.ViewportSize
+    local Viewport = Library:GetViewportSize()
     local Width = Tooltip.Frame.AbsoluteSize.X
     local Height = Tooltip.Frame.AbsoluteSize.Y
 
@@ -619,7 +688,7 @@ local DragState = {
 
 local function ClampWindowPosition(Target)
     local Instance = Target.Instance
-    local Viewport = workspace.CurrentCamera.ViewportSize
+    local Viewport = Library:GetViewportSize()
     local Size = Instance.AbsoluteSize
     local Position = Instance.AbsolutePosition
 
@@ -712,26 +781,36 @@ function Library:MakeDraggableUsingParent(Instance, Parent, Cutoff, IsMainWindow
     Instance.Active = true
 
     local Target = {
-        Instance = Instance,
+        Instance = Parent,
         Cutoff = Cutoff or 0,
-        Clamp = IsMainWindow == true,
+        Clamp = false,
     }
 
-    Parent.InputBegan:Connect(function(Input)
+    Instance.InputBegan:Connect(function(Input)
         if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
             return
         end
 
-        if not Library.CanDrag or Library.CantDragForced then
+        if not Library.CanDrag then
             return
         end
 
-        if not Instance.Visible then
+        if IsMainWindow == true and Library.CantDragForced then
+            return
+        end
+
+        if not Parent.Visible then
+            return
+        end
+
+        local RelativeY = Input.Position.Y - Parent.AbsolutePosition.Y
+
+        if Target.Cutoff > 0 and RelativeY > Target.Cutoff * (Library.Scale or 1) then
             return
         end
 
         DragState.Target = Target
-        DragState.StartPos = Instance.Position
+        DragState.StartPos = Parent.Position
         DragState.StartInput = Input
         DragState.StartPosition = Input.Position
     end)
@@ -817,9 +896,13 @@ function BaseAddons:AddToolTip(InfoStr, DisabledInfoStr)
     return Library:AddToolTip(InfoStr, DisabledInfoStr, Region)
 end
 
-local function ConnectDrag(Area, Update)
+local function ConnectDrag(Area, Update, Threshold)
+    Threshold = Threshold or 0
+
     local Dragging = false
     local ActiveInput = nil
+    local StartPosition = nil
+    local Moved = Threshold <= 0
 
     Area.InputBegan:Connect(function(Input)
         if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
@@ -828,7 +911,12 @@ local function ConnectDrag(Area, Update)
 
         Dragging = true
         ActiveInput = Input
-        Update(Input)
+        StartPosition = Input.Position
+        Moved = Threshold <= 0
+
+        if Moved then
+            Update(Input)
+        end
     end)
 
     Area.InputChanged:Connect(function(Input)
@@ -840,12 +928,32 @@ local function ConnectDrag(Area, Update)
             return
         end
 
+        if not Moved then
+            local Delta = Input.Position - StartPosition
+
+            if math.abs(Delta.X) < Threshold and math.abs(Delta.Y) < Threshold then
+                return
+            end
+
+            if math.abs(Delta.Y) > math.abs(Delta.X) * 2 then
+                Dragging = false
+                ActiveInput = nil
+                return
+            end
+
+            Moved = true
+        end
+
         Update(Input)
     end)
 
     Area.InputEnded:Connect(function(Input)
         if Input ~= ActiveInput then
             return
+        end
+
+        if not Moved and Threshold > 0 then
+            Update(Input)
         end
 
         Dragging = false
@@ -941,7 +1049,7 @@ function Library:CreateColorPicker(Idx, Info, Holder)
             return
         end
 
-        local Viewport = workspace.CurrentCamera.ViewportSize
+        local Viewport = Library:GetViewportSize()
         local Width = Panel.AbsoluteSize.X
         local Height = Panel.AbsoluteSize.Y
         local X = Outer.AbsolutePosition.X
@@ -961,13 +1069,31 @@ function Library:CreateColorPicker(Idx, Info, Holder)
             return
         end
 
-        local Height = 228 + (Info.Transparency and 16 or 0)
+        local PickerIsMobile = Library.IsMobile
+        local PanelWidth = PickerIsMobile and 260 or 206
+        local MapWidth = PanelWidth - 16
+        local MapHeight = PickerIsMobile and 180 or 130
+        local BarHeight = PickerIsMobile and 16 or 10
+        local HandleSize = PickerIsMobile and 18 or 8
+        local HueHandleWidth = PickerIsMobile and 10 or 4
+        local HueHandleHeight = PickerIsMobile and 20 or 14
+        local MapY = PickerIsMobile and 26 or 22
+        local HueY = MapY + MapHeight + 6
+        local AlphaY = HueY + BarHeight + 4
+        local HexHeight = PickerIsMobile and 26 or 18
+        local HexY = HueY + BarHeight + 6
+
+        if Info.Transparency then
+            HexY = AlphaY + BarHeight + 6
+        end
+
+        local Height = HexY + HexHeight + 8
 
         Panel = Library:Create("Frame", {
             BackgroundColor3 = Library.BackgroundColor,
             BorderColor3 = Library.OutlineColor,
             BorderMode = Enum.BorderMode.Inset,
-            Size = UDim2.fromOffset(206, Height),
+            Size = UDim2.fromOffset(PanelWidth, Height),
             Visible = false,
             ZIndex = 500,
             Parent = ScreenGui,
@@ -976,10 +1102,12 @@ function Library:CreateColorPicker(Idx, Info, Holder)
         Library:AddScaleTarget(Panel)
         Library:AddToRegistry(Panel, { BackgroundColor3 = "BackgroundColor", BorderColor3 = "OutlineColor" })
 
+        ColorPicker.Panel = Panel
+
         Library:CreateLabel({
             Position = UDim2.fromOffset(8, 4),
             Size = UDim2.new(1, -16, 0, 14),
-            TextSize = 14,
+            TextSize = PickerIsMobile and 16 or 14,
             Text = ColorPicker.Title,
             TextXAlignment = Enum.TextXAlignment.Left,
             ZIndex = 501,
@@ -989,8 +1117,8 @@ function Library:CreateColorPicker(Idx, Info, Holder)
         SatVibMap = Library:Create("Frame", {
             BackgroundColor3 = Color3.fromHSV(H, 1, 1),
             BorderSizePixel = 0,
-            Position = UDim2.fromOffset(8, 22),
-            Size = UDim2.fromOffset(190, 130),
+            Position = UDim2.fromOffset(8, MapY),
+            Size = UDim2.fromOffset(MapWidth, MapHeight),
             ClipsDescendants = true,
             ZIndex = 501,
             Parent = Panel,
@@ -1032,7 +1160,7 @@ function Library:CreateColorPicker(Idx, Info, Holder)
         SatVibHandle = Library:Create("Frame", {
             BackgroundTransparency = 1,
             AnchorPoint = Vector2.new(0.5, 0.5),
-            Size = UDim2.fromOffset(8, 8),
+            Size = UDim2.fromOffset(HandleSize, HandleSize),
             ZIndex = 505,
             Parent = SatVibMap,
         })
@@ -1050,8 +1178,8 @@ function Library:CreateColorPicker(Idx, Info, Holder)
 
         HueBar = Library:Create("Frame", {
             BackgroundColor3 = Color3.new(1, 1, 1),
-            Position = UDim2.fromOffset(8, 158),
-            Size = UDim2.fromOffset(190, 10),
+            Position = UDim2.fromOffset(8, HueY),
+            Size = UDim2.fromOffset(MapWidth, BarHeight),
             ZIndex = 501,
             Parent = Panel,
         })
@@ -1073,7 +1201,7 @@ function Library:CreateColorPicker(Idx, Info, Holder)
             BackgroundColor3 = Color3.new(1, 1, 1),
             BorderSizePixel = 0,
             AnchorPoint = Vector2.new(0.5, 0.5),
-            Size = UDim2.fromOffset(4, 14),
+            Size = UDim2.fromOffset(HueHandleWidth, HueHandleHeight),
             ZIndex = 503,
             Parent = HueBar,
         })
@@ -1081,8 +1209,8 @@ function Library:CreateColorPicker(Idx, Info, Holder)
         if Info.Transparency then
             AlphaBar = Library:Create("Frame", {
                 BackgroundColor3 = Color3.new(0, 0, 0),
-                Position = UDim2.fromOffset(8, 174),
-                Size = UDim2.fromOffset(190, 10),
+                Position = UDim2.fromOffset(8, AlphaY),
+                Size = UDim2.fromOffset(MapWidth, BarHeight),
                 ZIndex = 501,
                 Parent = Panel,
             })
@@ -1107,7 +1235,7 @@ function Library:CreateColorPicker(Idx, Info, Holder)
                 BackgroundColor3 = Color3.new(1, 1, 1),
                 BorderSizePixel = 0,
                 AnchorPoint = Vector2.new(0.5, 0.5),
-                Size = UDim2.fromOffset(4, 14),
+                Size = UDim2.fromOffset(HueHandleWidth, HueHandleHeight),
                 ZIndex = 503,
                 Parent = AlphaBar,
             })
@@ -1117,10 +1245,10 @@ function Library:CreateColorPicker(Idx, Info, Holder)
             BackgroundColor3 = Library.MainColor,
             BorderColor3 = Library.OutlineColor,
             BorderMode = Enum.BorderMode.Inset,
-            Position = UDim2.fromOffset(8, 190 + (Info.Transparency and 16 or 0)),
-            Size = UDim2.fromOffset(190, 18),
+            Position = UDim2.fromOffset(8, HexY),
+            Size = UDim2.fromOffset(MapWidth, HexHeight),
             Font = Library.Font,
-            TextSize = 14,
+            TextSize = PickerIsMobile and 16 or 14,
             TextColor3 = Library.FontColor,
             PlaceholderText = "#FFFFFF",
             PlaceholderColor3 = Color3.fromRGB(190, 190, 190),
@@ -1202,11 +1330,7 @@ function Library:CreateColorPicker(Idx, Info, Holder)
         Library.OpenedFrames[Panel] = true
     end
 
-    Outer.InputBegan:Connect(function(Input)
-        if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-
+    Library:ConnectTap(Outer, function()
         if Panel and Panel.Visible then
             ClosePanel()
         else
@@ -1280,6 +1404,8 @@ function Library:CreateColorPicker(Idx, Info, Holder)
     function ColorPicker:Display()
         UpdateVisuals()
     end
+
+    ColorPicker.Outer = Outer
 
     UpdateVisuals()
 
@@ -1409,7 +1535,7 @@ function Library:CreateKeyPicker(Idx, Info, Holder, Owner)
             return
         end
 
-        local Viewport = workspace.CurrentCamera.ViewportSize
+        local Viewport = Library:GetViewportSize()
         local Width = Menu.AbsoluteSize.X
         local Height = Menu.AbsoluteSize.Y
         local X = Outer.AbsolutePosition.X
@@ -1520,11 +1646,7 @@ function Library:CreateKeyPicker(Idx, Info, Holder, Owner)
         end, 10)
     end
 
-    Outer.InputBegan:Connect(function(Input)
-        if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-
+    Library:ConnectTap(Outer, function()
         BuildMenu()
         UpdateMenuPosition()
         Menu.Visible = not Menu.Visible
@@ -1860,7 +1982,7 @@ function BaseGroupboxFuncs:AddButton(...)
     Button.DisplayFrame = Inner
     Button.TooltipRegion = Inner
 
-    Inner.MouseButton1Click:Connect(function()
+    Library:ConnectTap(Inner, function()
         if Button.Disabled then
             return
         end
@@ -2157,11 +2279,7 @@ function BaseGroupboxFuncs:AddToggle(Idx, Info)
 
     setmetatable(Toggle, BaseAddons)
 
-    Container.InputBegan:Connect(function(Input)
-        if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-
+    Library:ConnectTap(Container, function(Input)
         if Toggle.Disabled then
             return
         end
@@ -2360,7 +2478,7 @@ function BaseGroupboxFuncs:AddSlider(Idx, Info)
         Slider:SetValue(RoundValue(Value))
     end
 
-    ConnectDrag(TrackOuter, UpdateFromInput)
+    ConnectDrag(TrackOuter, UpdateFromInput, Library.IsMobile and 6 or 0)
 
     function Slider:SetValue(Value)
         Value = tonumber(Value) or Slider.Value
@@ -2592,7 +2710,7 @@ function BaseGroupboxFuncs:AddDropdown(Idx, Info)
                     BackgroundColor3 = Library.MainColor,
                     BorderColor3 = Library.OutlineColor,
                     BorderMode = Enum.BorderMode.Inset,
-                    Size = UDim2.new(1, -2, 0, IsMobile and 22 or 18),
+                    Size = UDim2.new(1, -2, 0, IsMobile and 26 or 18),
                     Font = Library.Font,
                     TextSize = 14,
                     Text = (Dropdown.Multi and (Selected and "[x] " or "[ ] ") or "") .. StringValue,
@@ -2644,7 +2762,7 @@ function BaseGroupboxFuncs:AddDropdown(Idx, Info)
             end
         end
 
-        local ItemHeight = IsMobile and 22 or 18
+        local ItemHeight = IsMobile and 26 or 18
         local VisibleItems = math.min(math.max(Count, 1), Dropdown.MaxItems)
         local Height = VisibleItems * ItemHeight + 4 + (SearchBox and SearchBox.Visible and 22 or 0)
 
@@ -2657,7 +2775,7 @@ function BaseGroupboxFuncs:AddDropdown(Idx, Info)
             return
         end
 
-        local Viewport = workspace.CurrentCamera.ViewportSize
+        local Viewport = Library:GetViewportSize()
         local Width = ListOuter.AbsoluteSize.X
         local Height = ListOuter.AbsoluteSize.Y
         local X = DropdownOuter.AbsolutePosition.X
@@ -2932,11 +3050,7 @@ function BaseGroupboxFuncs:AddDropdown(Idx, Info)
         return Dropdown.Value
     end
 
-    DropdownOuter.InputBegan:Connect(function(Input)
-        if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-
+    Library:ConnectTap(DropdownOuter, function()
         if Dropdown.Disabled then
             return
         end
@@ -3554,9 +3668,11 @@ function Library:CreateWindow(...)
         }
     end
 
-    local ViewportSize = workspace.CurrentCamera.ViewportSize
-    local MobileWidth = math.clamp(ViewportSize.X - 40, 320, 550)
-    local MobileHeight = math.clamp(ViewportSize.Y - 40, 220, 600)
+    Library.WindowConfig = Config
+
+    local ViewportSize = Library:GetViewportSize()
+    local MobileWidth = math.clamp(ViewportSize.X - 24, 300, 550)
+    local MobileHeight = math.clamp(ViewportSize.Y - 96, 220, 600)
 
     if typeof(Config.Title) ~= "string" then
         Config.Title = "No title"
@@ -3575,7 +3691,7 @@ function Library:CreateWindow(...)
                 -Config.Size.Y.Offset / 2
             )
         elseif Library.IsMobile then
-            Config.Position = UDim2.fromOffset(12, 12)
+            Config.Position = UDim2.fromOffset(12, 78)
         else
             Config.Position = UDim2.fromOffset(175, 50)
         end
@@ -3622,7 +3738,7 @@ function Library:CreateWindow(...)
 
     Library:AddScaleTarget(Outer)
     LibraryMainOuterFrame = Outer
-    Library:MakeDraggable(Outer, 25, true)
+    Library:MakeDraggable(Outer, IsMobile and 30 or 25, true)
 
     if Config.Resizable then
         Library:MakeResizable(Outer, Vector2.new(420, 260))
@@ -4243,21 +4359,25 @@ function Library:CreateWindow(...)
     LibraryMainOuterFrame = Outer
 
     if Library.IsMobile then
-        Library:GiveSignal(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-            if not Outer.Parent then
-                return
-            end
+        local Camera = workspace.CurrentCamera
 
-            local Size = workspace.CurrentCamera.ViewportSize
-            local Height = math.clamp(Size.Y - 40, 220, 600)
-            local FitScale = math.min((Size.X - 16) / Config.Size.X.Offset, (Size.Y - 16) / Height, 1)
+        if Camera then
+            Library:GiveSignal(Camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                if not Outer.Parent then
+                    return
+                end
 
-            Outer.Size = UDim2.fromOffset(Config.Size.X.Offset, Height)
-            Library:SetScale(math.max(FitScale, 0.5))
-        end))
+                local Size = Library:GetViewportSize()
+                local Height = math.clamp(Size.Y - 96, 220, 600)
+                local FitScale = math.min((Size.X - 16) / Config.Size.X.Offset, (Size.Y - 16) / Height, 1)
+
+                Outer.Size = UDim2.fromOffset(Config.Size.X.Offset, Height)
+                Library:SetScale(math.max(FitScale, 0.5))
+            end))
+        end
     end
 
-    if Config.AutoShow then
+    if Config.AutoShow ~= false then
         Library:Toggle(true)
     end
 
@@ -4559,7 +4679,7 @@ function Library:RefreshKeybinds()
 
             local Row = Library:Create("TextButton", {
                 BackgroundTransparency = 1,
-                Size = UDim2.new(1, 0, 0, 16),
+                Size = UDim2.new(1, 0, 0, IsMobile and 20 or 16),
                 Font = Library.Font,
                 TextSize = 14,
                 Text = string.format("[%s] %s (%s)", tostring(KeyPicker.Value), tostring(KeyPicker.Text), tostring(KeyPicker.Mode)),
@@ -4596,15 +4716,23 @@ function Library:Toggle(Toggling)
         Value = Toggling == true
     end
 
+    if not Library.WindowOuter then
+        if Library.WindowConfig and not Library.WindowRetried then
+            Library.WindowRetried = true
+            pcall(Library.CreateWindow, Library, Library.WindowConfig)
+        end
+
+        if not Library.WindowOuter then
+            Library.Toggled = false
+
+            warn("[ReworkedLinoria] The UI could not be created. Check the console for the original error.")
+
+            return
+        end
+    end
+
     Library.Toggled = Value
-
-    if Library.WindowOuter then
-        Library.WindowOuter.Visible = Value
-    end
-
-    if Library.MobileButton then
-        Library.MobileButton.Visible = not Value
-    end
+    Library.WindowOuter.Visible = Value
 
     if Library.KeybindFrame then
         Library.KeybindFrame.Visible = Value and #(Library.KeybindRows or {}) > 0
@@ -4616,46 +4744,74 @@ function Library:Toggle(Toggling)
 end
 
 if Library.IsMobile then
-    local Button = Library:Create("TextButton", {
-        BackgroundColor3 = Library.MainColor,
-        BorderColor3 = Library.AccentColor,
-        BorderMode = Enum.BorderMode.Inset,
-        AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.new(0, 12, 1, -12),
-        Size = UDim2.fromOffset(64, 30),
-        Font = Library.Font,
-        TextSize = 14,
-        Text = "Menu",
-        TextColor3 = Library.FontColor,
-        AutoButtonColor = false,
-        ZIndex = 950,
-        Parent = ScreenGui,
-    })
+    local function CreateMobileButton(Text, YOffset)
+        local Outer = Library:Create("Frame", {
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BorderColor3 = Color3.new(0, 0, 0),
+            Position = UDim2.new(0, 10, 0, 10 + YOffset),
+            Size = UDim2.new(0, 92, 0, 30),
+            ZIndex = 200,
+            Parent = ScreenGui,
+        })
 
-    Library:AddScaleTarget(Button)
-    Library:AddToRegistry(Button, {
-        BackgroundColor3 = "MainColor",
-        BorderColor3 = "AccentColor",
-        TextColor3 = "FontColor",
-    })
+        local Inner = Library:Create("Frame", {
+            BackgroundColor3 = Library.MainColor,
+            BorderColor3 = Library.AccentColor,
+            BorderMode = Enum.BorderMode.Inset,
+            Size = UDim2.new(1, 0, 1, 0),
+            ZIndex = 201,
+            Parent = Outer,
+        })
 
-    Button.MouseButton1Click:Connect(function()
+        Library:AddToRegistry(Inner, {
+            BackgroundColor3 = "MainColor",
+            BorderColor3 = "AccentColor",
+        })
+
+        local Button = Library:Create("TextButton", {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 1, 0),
+            Font = Library.Font,
+            Text = Text,
+            TextSize = 14,
+            TextColor3 = Library.FontColor,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            AutoButtonColor = false,
+            ZIndex = 202,
+            Parent = Inner,
+        })
+
+        Library:AddToRegistry(Button, { TextColor3 = "FontColor" })
+
+        Library:MakeDraggableUsingParent(Button, Outer, 0, false)
+
+        return Outer, Button
+    end
+
+    local ToggleOuter, ToggleButton = CreateMobileButton("Toggle UI", 0)
+    local LockOuter, LockButton = CreateMobileButton("Lock UI", 34)
+
+    Library.MobileButton = ToggleButton
+    Library.MobileButtonFrame = ToggleOuter
+    Library.LockButton = LockButton
+    Library.LockButtonFrame = LockOuter
+
+    Library:ConnectTap(ToggleButton, function()
         Library:Toggle()
     end)
 
-    Library.MobileButton = Button
+    Library:ConnectTap(LockButton, function()
+        Library.CantDragForced = not Library.CantDragForced
+        LockButton.Text = Library.CantDragForced and "Unlock UI" or "Lock UI"
+    end)
 end
 
-Library:GiveSignal(InputService.InputBegan:Connect(function(Input, Processed)
-    if Processed then
-        return
-    end
-
+Library:GiveSignal(InputService.InputBegan:Connect(function(Input)
     if Input.UserInputType ~= Enum.UserInputType.Keyboard then
         return
     end
 
-    if Input.KeyCode == Library.ToggleKeybind then
+    if Input.KeyCode == Library.ToggleKeybind or Input.KeyCode == Enum.KeyCode.RightControl then
         Library:Toggle()
     end
 end))
