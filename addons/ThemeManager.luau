@@ -1,574 +1,422 @@
-local cloneref = cloneref or clonereference or function(Instance) return Instance end
-
-local HttpService = cloneref(game:GetService("HttpService"))
+local cloneref = (cloneref or clonereference or function(instance: any) return instance end)
+local httpService = cloneref(game:GetService('HttpService'))
+local httprequest = (syn and syn.request) or request or http_request or (http and http.request)
 local getassetfunc = getcustomasset or getsynasset
-
-local function SafeIsFolder(Path)
-    if typeof(isfolder) ~= "function" then
-        return false
+local isfolder, isfile, listfiles = isfolder, isfile, listfiles;
+local assert = function(condition, errorMessage) 
+    if (not condition) then
+        error(if errorMessage then errorMessage else "assert failed", 3)
     end
-
-    local Success, Result = pcall(isfolder, Path)
-    return Success and Result == true
 end
 
-local function SafeIsFile(Path)
-    if typeof(isfile) ~= "function" then
-        return false
-    end
+if typeof(copyfunction) == "function" then
+    -- Fix is_____ functions for shitsploits, those functions should never error, only return a boolean.
 
-    local Success, Result = pcall(isfile, Path)
-    return Success and Result == true
+    local
+        isfolder_copy,
+        isfile_copy,
+        listfiles_copy = copyfunction(isfolder), copyfunction(isfile), copyfunction(listfiles);
+
+    local isfolder_success, isfolder_error = pcall(function()
+        return isfolder_copy("test" .. tostring(math.random(1000000, 9999999)))
+    end);
+
+    if isfolder_success == false or typeof(isfolder_error) ~= "boolean" then
+        isfolder = function(folder)
+            local success, data = pcall(isfolder_copy, folder)
+            return (if success then data else false)
+        end;
+
+        isfile = function(file)
+            local success, data = pcall(isfile_copy, file)
+            return (if success then data else false)
+        end;
+
+        listfiles = function(folder)
+            local success, data = pcall(listfiles_copy, folder)
+            return (if success then data else {})
+        end;
+    end
 end
 
-local function SafeMakeFolder(Path)
-    if typeof(makefolder) ~= "function" then
-        return false
-    end
+local ThemeManager = {} do
+	ThemeManager.Folder = 'LinoriaLibSettings'
+	-- if not isfolder(ThemeManager.Folder) then makefolder(ThemeManager.Folder) end
 
-    local Success = pcall(makefolder, Path)
-    return Success
-end
-
-local function SafeWriteFile(Path, Content)
-    if typeof(writefile) ~= "function" then
-        return false
-    end
-
-    local Success = pcall(writefile, Path, Content)
-    return Success
-end
-
-local function SafeReadFile(Path)
-    if typeof(readfile) ~= "function" then
-        return nil
-    end
-
-    local Success, Content = pcall(readfile, Path)
-
-    if not Success then
-        return nil
-    end
-
-    return Content
-end
-
-local function SafeDeleteFile(Path)
-    if typeof(delfile) ~= "function" then
-        return false
-    end
-
-    local Success = pcall(delfile, Path)
-    return Success
-end
-
-local function SafeListFiles(Path)
-    if typeof(listfiles) ~= "function" then
-        return {}
-    end
-
-    local Success, Result = pcall(listfiles, Path)
-
-    if not Success or typeof(Result) ~= "table" then
-        return {}
-    end
-
-    return Result
-end
-
-local function GetFileName(Path)
-    local Position = string.find(Path, ".json", 1, true)
-
-    if not Position then
-        return nil
-    end
-
-    local Start = Position
-    local Character = string.sub(Path, Position, Position)
-
-    while Character ~= "/" and Character ~= "\\" and Character ~= "" do
-        Position = Position - 1
-        Character = string.sub(Path, Position, Position)
-    end
-
-    if Character == "/" or Character == "\\" then
-        return string.sub(Path, Position + 1, Start - 1)
-    end
-
-    return nil
-end
-
-local ThemeManager = {}
-ThemeManager.Folder = "ReworkedLinoria"
-ThemeManager.Library = nil
-ThemeManager.DefaultTheme = "Default"
-ThemeManager.ThemeFields = { "FontColor", "MainColor", "AccentColor", "BackgroundColor", "OutlineColor", "VideoLink" }
-
-ThemeManager.BuiltInThemes = {
-    ["Default"] = { 1, { FontColor = "ffffff", MainColor = "1c1c1c", AccentColor = "0055ff", BackgroundColor = "141414", OutlineColor = "323232" } },
-    ["BBot"] = { 2, { FontColor = "ffffff", MainColor = "1e1e1e", AccentColor = "7e48a3", BackgroundColor = "232323", OutlineColor = "141414" } },
-    ["Fatality"] = { 3, { FontColor = "ffffff", MainColor = "1e1842", AccentColor = "c50754", BackgroundColor = "191335", OutlineColor = "3c355d" } },
-    ["Jester"] = { 4, { FontColor = "ffffff", MainColor = "242424", AccentColor = "db4467", BackgroundColor = "1c1c1c", OutlineColor = "373737" } },
-    ["Mint"] = { 5, { FontColor = "ffffff", MainColor = "242424", AccentColor = "3db488", BackgroundColor = "1c1c1c", OutlineColor = "373737" } },
-    ["Tokyo Night"] = { 6, { FontColor = "ffffff", MainColor = "191925", AccentColor = "6759b3", BackgroundColor = "16161f", OutlineColor = "323232" } },
-    ["Ubuntu"] = { 7, { FontColor = "ffffff", MainColor = "3e3e3e", AccentColor = "e2581e", BackgroundColor = "323232", OutlineColor = "191919" } },
-    ["Quartz"] = { 8, { FontColor = "ffffff", MainColor = "232330", AccentColor = "426e87", BackgroundColor = "1d1b26", OutlineColor = "27232f" } },
-    ["Nord"] = { 9, { FontColor = "eceff4", MainColor = "3b4252", AccentColor = "88c0d0", BackgroundColor = "2e3440", OutlineColor = "4c566a" } },
-    ["Dracula"] = { 10, { FontColor = "f8f8f2", MainColor = "44475a", AccentColor = "ff79c6", BackgroundColor = "282a36", OutlineColor = "6272a4" } },
-    ["Monokai"] = { 11, { FontColor = "f8f8f2", MainColor = "272822", AccentColor = "f92672", BackgroundColor = "1e1f1c", OutlineColor = "49483e" } },
-    ["Gruvbox"] = { 12, { FontColor = "ebdbb2", MainColor = "3c3836", AccentColor = "fabd2f", BackgroundColor = "282828", OutlineColor = "504945" } },
-    ["Catppuccin"] = { 13, { FontColor = "cdd6f4", MainColor = "1e1e2e", AccentColor = "cba6f7", BackgroundColor = "181825", OutlineColor = "313244" } },
-    ["Rose Pine"] = { 14, { FontColor = "e0def4", MainColor = "26233a", AccentColor = "eb6f92", BackgroundColor = "191724", OutlineColor = "403d52" } },
+	ThemeManager.Library = nil
+	ThemeManager.BuiltInThemes = {
+	['Default']        = { 1, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"191919","AccentColor":"7d55ff","BackgroundColor":"0f0f0f","OutlineColor":"282828"}') },
+	['BBot']           = { 2, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1e1e1e","AccentColor":"7e48a3","BackgroundColor":"232323","OutlineColor":"141414"}') },
+	['Fatality']       = { 3, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"1e1842","AccentColor":"c50754","BackgroundColor":"191335","OutlineColor":"3c355d"}') },
+	['Jester']         = { 4, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"242424","AccentColor":"db4467","BackgroundColor":"1c1c1c","OutlineColor":"373737"}') },
+	['Mint']           = { 5, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"242424","AccentColor":"3db488","BackgroundColor":"1c1c1c","OutlineColor":"373737"}') },
+	['Tokyo Night']    = { 6, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"191925","AccentColor":"6759b3","BackgroundColor":"16161f","OutlineColor":"323232"}') },
+	['Ubuntu']         = { 7, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"3e3e3e","AccentColor":"e2581e","BackgroundColor":"323232","OutlineColor":"191919"}') },
+	['Quartz']         = { 8, httpService:JSONDecode('{"FontColor":"ffffff","MainColor":"232330","AccentColor":"426e87","BackgroundColor":"1d1b26","OutlineColor":"27232f"}') },
+	['Nord']           = { 9, httpService:JSONDecode('{"FontColor":"eceff4","MainColor":"3b4252","AccentColor":"88c0d0","BackgroundColor":"2e3440","OutlineColor":"4c566a"}') },
+	['Dracula']        = { 10, httpService:JSONDecode('{"FontColor":"f8f8f2","MainColor":"44475a","AccentColor":"ff79c6","BackgroundColor":"282a36","OutlineColor":"6272a4"}') },
+	['Monokai']        = { 11, httpService:JSONDecode('{"FontColor":"f8f8f2","MainColor":"272822","AccentColor":"f92672","BackgroundColor":"1e1f1c","OutlineColor":"49483e"}') },
+	['Gruvbox']        = { 12, httpService:JSONDecode('{"FontColor":"ebdbb2","MainColor":"3c3836","AccentColor":"fb4934","BackgroundColor":"282828","OutlineColor":"504945"}') },
+	['Solarized']      = { 13, httpService:JSONDecode('{"FontColor":"839496","MainColor":"073642","AccentColor":"cb4b16","BackgroundColor":"002b36","OutlineColor":"586e75"}') },
+	['Catppuccin']     = { 14, httpService:JSONDecode('{"FontColor":"d9e0ee","MainColor":"302d41","AccentColor":"f5c2e7","BackgroundColor":"1e1e2e","OutlineColor":"575268"}') },
+	['One Dark']       = { 15, httpService:JSONDecode('{"FontColor":"abb2bf","MainColor":"282c34","AccentColor":"c678dd","BackgroundColor":"21252b","OutlineColor":"5c6370"}') },
+	['Cyberpunk']      = { 16, httpService:JSONDecode('{"FontColor":"f9f9f9","MainColor":"262335","AccentColor":"00ff9f","BackgroundColor":"1a1a2e","OutlineColor":"413c5e"}') },
+	['Oceanic Next']   = { 17, httpService:JSONDecode('{"FontColor":"d8dee9","MainColor":"1b2b34","AccentColor":"6699cc","BackgroundColor":"16232a","OutlineColor":"343d46"}') },
+	['Material']       = { 18, httpService:JSONDecode('{"FontColor":"eeffff","MainColor":"212121","AccentColor":"82aaff","BackgroundColor":"151515","OutlineColor":"424242"}') },
 }
 
-function ThemeManager:SetLibrary(Library)
-    self.Library = Library
+	function ApplyBackgroundVideo(videoLink)
+		if
+			typeof(videoLink) ~= "string" or
+			not (getassetfunc and writefile and readfile and isfile) or
+			not (ThemeManager.Library and ThemeManager.Library.InnerVideoBackground)
+		then return; end;
 
-    if Library then
-        Library.ThemeManager = self
-    end
+		--// Variables \\--
+		local videoInstance = ThemeManager.Library.InnerVideoBackground;
+		local extension = videoLink:match(".*/(.-)?") or videoLink:match(".*/(.-)$"); extension = tostring(extension);
+		local filename = string.sub(extension, 0, -6);
+		local _, domain = videoLink:match("^(https?://)([^/]+)"); domain = tostring(domain); -- _ is protocol
+
+		--// Check URL \\--
+		if videoLink == "" then
+			videoInstance:Pause();
+			videoInstance.Video = "";
+			videoInstance.Visible = false;
+			return
+		end
+		if #extension > 5 and string.sub(extension, -5) ~= ".webm" then return; end;
+
+		--// Fetch Video Data \\--
+		local videoFile = ThemeManager.Folder .. "/themes/" .. string.gsub(domain .. filename, 0, 249) .. ".webm";
+		if not isfile(videoFile) then
+			local success, requestRes = pcall(httprequest, { Url = videoLink, Method = 'GET' })
+			if not (success and typeof(requestRes) == "table" and typeof(requestRes.Body) == "string") then return; end;
+
+			writefile(videoFile, requestRes.Body)
+		end
+
+		--// Play Video \\--
+		videoInstance.Video = getassetfunc(videoFile);
+		videoInstance.Visible = true;
+		videoInstance:Play();
+	end
+
+	function ThemeManager:SetLibrary(library)
+		self.Library = library
+	end
+
+	--// Folders \\--
+	function ThemeManager:GetPaths()
+	    local paths = {}
+
+		local parts = self.Folder:split('/')
+		for idx = 1, #parts do
+			paths[#paths + 1] = table.concat(parts, '/', 1, idx)
+		end
+
+		paths[#paths + 1] = self.Folder .. '/themes'
+		
+		return paths
+	end
+
+	function ThemeManager:BuildFolderTree()
+		local paths = self:GetPaths()
+
+		for i = 1, #paths do
+			local str = paths[i]
+			if isfolder(str) then continue end
+			makefolder(str)
+		end
+	end
+
+	function ThemeManager:CheckFolderTree()
+		if isfolder(self.Folder) then return end
+		self:BuildFolderTree()
+
+		task.wait(0.1)
+	end
+
+	function ThemeManager:SetFolder(folder)
+		self.Folder = folder;
+		self:BuildFolderTree()
+	end
+	
+	--// Apply, Update theme \\--
+	function ThemeManager:ApplyTheme(theme)
+		local customThemeData = self:GetCustomTheme(theme)
+		local data = customThemeData or self.BuiltInThemes[theme]
+
+		if not data then return end
+
+		-- custom themes are just regular dictionaries instead of an array with { index, dictionary }
+		if self.Library.InnerVideoBackground ~= nil then
+			self.Library.InnerVideoBackground.Visible = false
+		end
+		
+		local scheme = data[2]
+		for idx, col in next, customThemeData or scheme do
+			if idx == "VideoLink" then
+				self.Library[idx] = col
+				
+				if self.Library.Options[idx] then
+					self.Library.Options[idx]:SetValue(col)
+				end
+				
+				ApplyBackgroundVideo(col)
+			else
+				self.Library[idx] = Color3.fromHex(col)
+				
+				if self.Library.Options[idx] then
+					self.Library.Options[idx]:SetValueRGB(Color3.fromHex(col))
+				end
+			end
+		end
+
+		self:ThemeUpdate()
+	end
+
+	function ThemeManager:ThemeUpdate()
+		-- This allows us to force apply themes without loading the themes tab :)
+		if self.Library.InnerVideoBackground ~= nil then
+			self.Library.InnerVideoBackground.Visible = false
+		end
+
+		local options = { "FontColor", "MainColor", "AccentColor", "BackgroundColor", "OutlineColor", "VideoLink" }
+		for i, field in next, options do
+			if self.Library.Options and self.Library.Options[field] then
+				self.Library[field] = self.Library.Options[field].Value
+
+				if field == "VideoLink" then
+					ApplyBackgroundVideo(self.Library.Options[field].Value)
+				end
+			end
+		end
+
+		self.Library.AccentColorDark = self.Library:GetDarkerColor(self.Library.AccentColor);
+		self.Library:UpdateColorsUsingRegistry()
+	end
+
+	--// Get, Load, Save, Delete, Refresh \\--
+	function ThemeManager:GetCustomTheme(file)
+		local path = self.Folder .. '/themes/' .. file .. '.json'
+		if not isfile(path) then
+			return nil
+		end
+
+		local data = readfile(path)
+		local success, decoded = pcall(httpService.JSONDecode, httpService, data)
+		
+		if not success then
+			return nil
+		end
+
+		return decoded
+	end
+
+	function ThemeManager:LoadDefault()
+		local theme = 'Default'
+		local content = isfile(self.Folder .. '/themes/default.txt') and readfile(self.Folder .. '/themes/default.txt')
+
+		local isDefault = true
+		if content then
+			if self.BuiltInThemes[content] then
+				theme = content
+			elseif self:GetCustomTheme(content) then
+				theme = content
+				isDefault = false;
+			end
+		elseif self.BuiltInThemes[self.DefaultTheme] then
+			theme = self.DefaultTheme
+		end
+
+		if isDefault then
+			self.Library.Options.ThemeManager_ThemeList:SetValue(theme)
+		else
+			self:ApplyTheme(theme)
+		end
+	end
+
+	function ThemeManager:SaveDefault(theme)
+		writefile(self.Folder .. '/themes/default.txt', theme)
+	end
+
+	function ThemeManager:SaveCustomTheme(file)
+		if file:gsub(' ', '') == '' then
+			return self.Library:Notify('Invalid file name for theme (empty)', 3)
+		end
+
+		local theme = {}
+		local fields = { "FontColor", "MainColor", "AccentColor", "BackgroundColor", "OutlineColor", "VideoLink" }
+
+		for _, field in next, fields do
+			if field == "VideoLink" then
+				theme[field] = self.Library.Options[field].Value
+			else
+				theme[field] = self.Library.Options[field].Value:ToHex()
+			end
+		end
+
+		writefile(self.Folder .. '/themes/' .. file .. '.json', httpService:JSONEncode(theme))
+	end
+
+	function ThemeManager:Delete(name)
+		if (not name) then
+			return false, 'no config file is selected'
+		end
+
+		local file = self.Folder .. '/themes/' .. name .. '.json'
+		if not isfile(file) then return false, 'invalid file' end
+
+		local success = pcall(delfile, file)
+		if not success then return false, 'delete file error' end
+		
+		return true
+	end
+	
+	function ThemeManager:ReloadCustomThemes()
+		local list = listfiles(self.Folder .. '/themes')
+
+		local out = {}
+		for i = 1, #list do
+			local file = list[i]
+			if file:sub(-5) == '.json' then
+				-- i hate this but it has to be done ...
+
+				local pos = file:find('.json', 1, true)
+				local start = pos
+
+				local char = file:sub(pos, pos)
+				while char ~= '/' and char ~= '\\' and char ~= '' do
+					pos = pos - 1
+					char = file:sub(pos, pos)
+				end
+
+				if char == '/' or char == '\\' then
+					table.insert(out, file:sub(pos + 1, start - 1))
+				end
+			end
+		end
+
+		return out
+	end
+
+	--// GUI \\--
+	function ThemeManager:CreateThemeManager(groupbox)
+		groupbox:AddLabel('Background color'):AddColorPicker('BackgroundColor', { Default = self.Library.BackgroundColor });
+		groupbox:AddLabel('Main color')	:AddColorPicker('MainColor', { Default = self.Library.MainColor });
+		groupbox:AddLabel('Accent color'):AddColorPicker('AccentColor', { Default = self.Library.AccentColor });
+		groupbox:AddLabel('Outline color'):AddColorPicker('OutlineColor', { Default = self.Library.OutlineColor });
+		groupbox:AddLabel('Font color')	:AddColorPicker('FontColor', { Default = self.Library.FontColor });
+		groupbox:AddInput('VideoLink', { Text = '.webm Video Background (Link)', Default = self.Library.VideoLink });
+		
+		local ThemesArray = {}
+		for Name, Theme in next, self.BuiltInThemes do
+			table.insert(ThemesArray, Name)
+		end
+
+		table.sort(ThemesArray, function(a, b) return self.BuiltInThemes[a][1] < self.BuiltInThemes[b][1] end)
+
+		groupbox:AddDivider()
+
+		groupbox:AddDropdown('ThemeManager_ThemeList', { Text = 'Theme list', Values = ThemesArray, Default = 1 })
+		groupbox:AddButton('Set as default', function()
+			self:SaveDefault(self.Library.Options.ThemeManager_ThemeList.Value)
+			self.Library:Notify(string.format('Set default theme to %q', self.Library.Options.ThemeManager_ThemeList.Value))
+		end)
+
+		self.Library.Options.ThemeManager_ThemeList:OnChanged(function()
+			self:ApplyTheme(self.Library.Options.ThemeManager_ThemeList.Value)
+		end)
+
+		groupbox:AddDivider()
+
+		groupbox:AddInput('ThemeManager_CustomThemeName', { Text = 'Custom theme name' })
+		groupbox:AddButton('Create theme', function() 
+			self:SaveCustomTheme(self.Library.Options.ThemeManager_CustomThemeName.Value)
+
+			self.Library.Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
+			self.Library.Options.ThemeManager_CustomThemeList:SetValue(nil)
+
+								self.Library:Notify(string.format('Created theme %q', self.Library.Options.ThemeManager_CustomThemeName.Value))
+		end)
+
+		groupbox:AddDivider()
+
+		groupbox:AddDropdown('ThemeManager_CustomThemeList', { Text = 'Custom themes', Values = self:ReloadCustomThemes(), AllowNull = true, Default = 1 })
+		groupbox:AddButton('Load theme', function()
+			local name = self.Library.Options.ThemeManager_CustomThemeList.Value
+
+			self:ApplyTheme(name)
+			self.Library:Notify(string.format('Loaded theme %q', name))
+		end)
+		groupbox:AddButton('Overwrite theme', function()
+			local name = self.Library.Options.ThemeManager_CustomThemeList.Value
+
+			self:SaveCustomTheme(name)
+			self.Library:Notify(string.format('Overwrote theme %q', name))
+		end)
+		groupbox:AddButton('Delete theme', function()
+			local name = self.Library.Options.ThemeManager_CustomThemeList.Value
+
+			local success, err = self:Delete(name)
+			if not success then
+				return self.Library:Notify('Failed to delete theme: ' .. err)
+			end
+
+			self.Library:Notify(string.format('Deleted theme %q', name))
+			self.Library.Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
+			self.Library.Options.ThemeManager_CustomThemeList:SetValue(nil)
+		end)
+		groupbox:AddButton('Refresh list', function()
+			self.Library.Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
+			self.Library.Options.ThemeManager_CustomThemeList:SetValue(nil)
+		end)
+		groupbox:AddButton('Set as default', function()
+			if self.Library.Options.ThemeManager_CustomThemeList.Value ~= nil and self.Library.Options.ThemeManager_CustomThemeList.Value ~= '' then
+				self:SaveDefault(self.Library.Options.ThemeManager_CustomThemeList.Value)
+				self.Library:Notify(string.format('Set default theme to %q', self.Library.Options.ThemeManager_CustomThemeList.Value))
+			end
+		end)
+		groupbox:AddButton('Reset default', function()
+			local success = pcall(delfile, self.Folder .. '/themes/default.txt')
+			if not success then 
+				return self.Library:Notify('Failed to reset default: delete file error')
+			end
+				
+			self.Library:Notify('Set default theme to nothing')
+			self.Library.Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
+			self.Library.Options.ThemeManager_CustomThemeList:SetValue(nil)
+		end)
+
+		self:LoadDefault()
+
+		local function UpdateTheme() self:ThemeUpdate() end
+		self.Library.Options.BackgroundColor:OnChanged(UpdateTheme)
+		self.Library.Options.MainColor:OnChanged(UpdateTheme)
+		self.Library.Options.AccentColor:OnChanged(UpdateTheme)
+		self.Library.Options.OutlineColor:OnChanged(UpdateTheme)
+		self.Library.Options.FontColor:OnChanged(UpdateTheme)
+	end
+
+	function ThemeManager:CreateGroupBox(tab)
+		assert(self.Library, 'ThemeManager:CreateGroupBox -> Must set ThemeManager.Library first!')
+		return tab:AddLeftGroupbox('Themes')
+	end
+
+	function ThemeManager:ApplyToTab(tab)
+		assert(self.Library, 'ThemeManager:ApplyToTab -> Must set ThemeManager.Library first!')
+		local groupbox = self:CreateGroupBox(tab)
+		self:CreateThemeManager(groupbox)
+	end
+
+	function ThemeManager:ApplyToGroupbox(groupbox)
+		assert(self.Library, 'ThemeManager:ApplyToGroupbox -> Must set ThemeManager.Library first!')
+		self:CreateThemeManager(groupbox)
+	end
+
+	ThemeManager:BuildFolderTree()
 end
 
-function ThemeManager:GetPaths()
-    local Paths = {}
-    local Parts = string.split(self.Folder, "/")
-    local Traversed = ""
-
-    for Index = 1, #Parts do
-        Traversed = Traversed == "" and Parts[Index] or (Traversed .. "/" .. Parts[Index])
-
-        if not table.find(Paths, Traversed) then
-            table.insert(Paths, Traversed)
-        end
-    end
-
-    local ThemesPath = self.Folder .. "/themes"
-
-    if not table.find(Paths, ThemesPath) then
-        table.insert(Paths, ThemesPath)
-    end
-
-    return Paths
-end
-
-function ThemeManager:BuildFolderTree()
-    for _, Path in next, self:GetPaths() do
-        if not SafeIsFolder(Path) then
-            SafeMakeFolder(Path)
-        end
-    end
-end
-
-function ThemeManager:CheckFolderTree()
-    if SafeIsFolder(self.Folder) then
-        return
-    end
-
-    self:BuildFolderTree()
-    task.wait(0.1)
-end
-
-function ThemeManager:SetFolder(Folder)
-    self.Folder = Folder
-    self:BuildFolderTree()
-end
-
-function ThemeManager:ApplyBackgroundVideo(VideoLink)
-    if typeof(VideoLink) ~= "string" then
-        return
-    end
-
-    if not (getassetfunc and typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function") then
-        return
-    end
-
-    local Library = self.Library
-
-    if not Library or not Library.InnerVideoBackground then
-        return
-    end
-
-    local VideoInstance = Library.InnerVideoBackground
-
-    if VideoLink == "" then
-        VideoInstance.Video = ""
-        VideoInstance.Visible = false
-        return
-    end
-
-    local Extension = string.match(VideoLink, ".*/(.-)$")
-
-    if not Extension or #Extension <= 5 or string.sub(Extension, -5) ~= ".webm" then
-        return
-    end
-
-    local Domain = string.match(VideoLink, "^https?://([^/]+)") or "video"
-    local FileName = string.gsub(Domain .. string.sub(Extension, 1, -6), "[^%w%-%._]", "_")
-    local VideoFile = self.Folder .. "/themes/" .. FileName .. ".webm"
-
-    if not SafeIsFile(VideoFile) then
-        return
-    end
-
-    local Asset = getassetfunc(VideoFile)
-
-    if not Asset then
-        return
-    end
-
-    VideoInstance.Video = Asset
-    VideoInstance.Visible = true
-    VideoInstance:Play()
-end
-
-function ThemeManager:ApplyTheme(ThemeName)
-    local CustomTheme = self:GetCustomTheme(ThemeName)
-    local BuiltIn = self.BuiltInThemes[ThemeName]
-    local Data = CustomTheme or BuiltIn
-
-    if not Data then
-        return
-    end
-
-    local Library = self.Library
-
-    if not Library then
-        return
-    end
-
-    if Library.InnerVideoBackground then
-        Library.InnerVideoBackground.Visible = false
-    end
-
-    local Scheme = CustomTheme or Data[2]
-
-    for Field, Color in next, Scheme do
-        if Field == "VideoLink" then
-            Library[Field] = Color
-
-            if Library.Options[Field] then
-                Library.Options[Field]:SetValue(Color)
-            end
-
-            self:ApplyBackgroundVideo(Color)
-        else
-            Library[Field] = Color3.fromHex(Color)
-
-            if Library.Options[Field] then
-                Library.Options[Field]:SetValueRGB(Color3.fromHex(Color))
-            end
-        end
-    end
-
-    self:ThemeUpdate()
-end
-
-function ThemeManager:ThemeUpdate()
-    local Library = self.Library
-
-    if not Library then
-        return
-    end
-
-    if Library.InnerVideoBackground then
-        Library.InnerVideoBackground.Visible = false
-    end
-
-    for _, Field in next, self.ThemeFields do
-        if Library.Options[Field] then
-            Library[Field] = Library.Options[Field].Value
-
-            if Field == "VideoLink" then
-                self:ApplyBackgroundVideo(Library.Options[Field].Value)
-            end
-        end
-    end
-
-    Library.AccentColorDark = Library:GetDarkerColor(Library.AccentColor)
-    Library:UpdateColorsUsingRegistry()
-end
-
-function ThemeManager:GetCustomTheme(Name)
-    if not Name or Name == "" then
-        return nil
-    end
-
-    local Path = self.Folder .. "/themes/" .. Name .. ".json"
-
-    if not SafeIsFile(Path) then
-        return nil
-    end
-
-    local Content = SafeReadFile(Path)
-
-    if not Content then
-        return nil
-    end
-
-    local Success, Decoded = pcall(HttpService.JSONDecode, HttpService, Content)
-
-    if not Success or typeof(Decoded) ~= "table" then
-        return nil
-    end
-
-    return Decoded
-end
-
-function ThemeManager:LoadDefault()
-    local Theme = self.DefaultTheme
-    local Path = self.Folder .. "/themes/default.txt"
-
-    if SafeIsFile(Path) then
-        local Content = SafeReadFile(Path)
-
-        if Content then
-            Content = tostring(Content)
-
-            if self.BuiltInThemes[Content] or self:GetCustomTheme(Content) then
-                Theme = Content
-            end
-        end
-    end
-
-    if self.Library and self.Library.Options.ThemeManager_ThemeList then
-        if self.BuiltInThemes[Theme] then
-            self.Library.Options.ThemeManager_ThemeList:SetValue(Theme)
-        else
-            self:ApplyTheme(Theme)
-        end
-    else
-        self:ApplyTheme(Theme)
-    end
-end
-
-function ThemeManager:SaveDefault(Theme)
-    self:CheckFolderTree()
-
-    if not Theme or Theme == "" then
-        return false
-    end
-
-    return SafeWriteFile(self.Folder .. "/themes/default.txt", Theme)
-end
-
-function ThemeManager:SaveCustomTheme(Name)
-    if not Name or string.gsub(Name, " ", "") == "" then
-        if self.Library then
-            self.Library:Notify("Invalid file name for theme (empty)", 3)
-        end
-
-        return false
-    end
-
-    local Theme = {}
-
-    for _, Field in next, self.ThemeFields do
-        if Field == "VideoLink" then
-            Theme[Field] = self.Library.Options[Field] and self.Library.Options[Field].Value or ""
-        else
-            Theme[Field] = self.Library.Options[Field].Value:ToHex()
-        end
-    end
-
-    local Success, Encoded = pcall(HttpService.JSONEncode, HttpService, Theme)
-
-    if not Success then
-        return false
-    end
-
-    return SafeWriteFile(self.Folder .. "/themes/" .. Name .. ".json", Encoded)
-end
-
-function ThemeManager:Delete(Name)
-    if not Name or Name == "" then
-        return false, "no theme file is selected"
-    end
-
-    local Path = self.Folder .. "/themes/" .. Name .. ".json"
-
-    if not SafeIsFile(Path) then
-        return false, "invalid file"
-    end
-
-    if not SafeDeleteFile(Path) then
-        return false, "delete file error"
-    end
-
-    return true
-end
-
-function ThemeManager:ReloadCustomThemes()
-    self:CheckFolderTree()
-
-    local Files = SafeListFiles(self.Folder .. "/themes")
-    local Out = {}
-
-    for _, Path in next, Files do
-        if string.sub(Path, -5) == ".json" then
-            local Name = GetFileName(Path)
-
-            if Name then
-                table.insert(Out, Name)
-            end
-        end
-    end
-
-    table.sort(Out)
-
-    return Out
-end
-
-function ThemeManager:CreateThemeManager(Groupbox)
-    assert(self.Library, "ThemeManager:CreateThemeManager -> Set ThemeManager.Library first")
-
-    local Library = self.Library
-
-    Groupbox:AddLabel("Background color"):AddColorPicker("BackgroundColor", { Default = Library.BackgroundColor })
-    Groupbox:AddLabel("Main color"):AddColorPicker("MainColor", { Default = Library.MainColor })
-    Groupbox:AddLabel("Accent color"):AddColorPicker("AccentColor", { Default = Library.AccentColor })
-    Groupbox:AddLabel("Outline color"):AddColorPicker("OutlineColor", { Default = Library.OutlineColor })
-    Groupbox:AddLabel("Font color"):AddColorPicker("FontColor", { Default = Library.FontColor })
-    Groupbox:AddInput("VideoLink", { Text = ".webm Video Background (Link)", Default = Library.VideoLink })
-
-    local ThemesArray = {}
-
-    for Name in next, self.BuiltInThemes do
-        table.insert(ThemesArray, Name)
-    end
-
-    table.sort(ThemesArray, function(A, B)
-        return self.BuiltInThemes[A][1] < self.BuiltInThemes[B][1]
-    end)
-
-    Groupbox:AddDivider()
-
-    Groupbox:AddDropdown("ThemeManager_ThemeList", { Text = "Theme list", Values = ThemesArray, Default = 1 })
-    Groupbox:AddButton("Set as default", function()
-        local Theme = Library.Options.ThemeManager_ThemeList.Value
-        self:SaveDefault(Theme)
-        Library:Notify(string.format("Set default theme to %q", tostring(Theme)))
-    end)
-
-    Library.Options.ThemeManager_ThemeList:OnChanged(function()
-        self:ApplyTheme(Library.Options.ThemeManager_ThemeList.Value)
-    end)
-
-    Groupbox:AddDivider()
-
-    Groupbox:AddInput("ThemeManager_CustomThemeName", { Text = "Custom theme name" })
-    Groupbox:AddButton("Create theme", function()
-        local Name = Library.Options.ThemeManager_CustomThemeName.Value
-
-        if string.gsub(Name, " ", "") == "" then
-            Library:Notify("Invalid theme name (empty)", 2)
-            return
-        end
-
-        if not self:SaveCustomTheme(Name) then
-            Library:Notify("Failed to create theme: write file error")
-            return
-        end
-
-        Library:Notify(string.format("Created theme %q", Name))
-        Library.Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
-        Library.Options.ThemeManager_CustomThemeList:SetValue(nil)
-    end)
-
-    Groupbox:AddDivider()
-
-    Groupbox:AddDropdown("ThemeManager_CustomThemeList", {
-        Text = "Custom themes",
-        Values = self:ReloadCustomThemes(),
-        AllowNull = true,
-        Default = 1,
-    })
-
-    Groupbox:AddButton("Load theme", function()
-        local Name = Library.Options.ThemeManager_CustomThemeList.Value
-        self:ApplyTheme(Name)
-        Library:Notify(string.format("Loaded theme %q", tostring(Name)))
-    end)
-
-    Groupbox:AddButton("Overwrite theme", function()
-        local Name = Library.Options.ThemeManager_CustomThemeList.Value
-
-        if not self:SaveCustomTheme(Name) then
-            Library:Notify("Failed to overwrite theme: write file error")
-            return
-        end
-
-        Library:Notify(string.format("Overwrote theme %q", tostring(Name)))
-    end)
-
-    Groupbox:AddButton("Delete theme", function()
-        local Name = Library.Options.ThemeManager_CustomThemeList.Value
-        local Success, Error = self:Delete(Name)
-
-        if not Success then
-            Library:Notify("Failed to delete theme: " .. tostring(Error))
-            return
-        end
-
-        Library:Notify(string.format("Deleted theme %q", tostring(Name)))
-        Library.Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
-        Library.Options.ThemeManager_CustomThemeList:SetValue(nil)
-    end)
-
-    Groupbox:AddButton("Refresh list", function()
-        Library.Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
-        Library.Options.ThemeManager_CustomThemeList:SetValue(nil)
-    end)
-
-    Groupbox:AddButton("Set as default", function()
-        local Name = Library.Options.ThemeManager_CustomThemeList.Value
-
-        if Name and Name ~= "" then
-            self:SaveDefault(Name)
-            Library:Notify(string.format("Set default theme to %q", tostring(Name)))
-        end
-    end)
-
-    Groupbox:AddButton("Reset default", function()
-        if not SafeDeleteFile(self.Folder .. "/themes/default.txt") then
-            Library:Notify("Failed to reset default: delete file error")
-            return
-        end
-
-        Library:Notify("Set default theme to nothing")
-        Library.Options.ThemeManager_CustomThemeList:SetValues(self:ReloadCustomThemes())
-        Library.Options.ThemeManager_CustomThemeList:SetValue(nil)
-    end)
-
-    self:LoadDefault()
-
-    local function UpdateTheme()
-        self:ThemeUpdate()
-    end
-
-    for _, Field in next, self.ThemeFields do
-        if Field ~= "VideoLink" and Library.Options[Field] and Library.Options[Field].OnChanged then
-            Library.Options[Field]:OnChanged(UpdateTheme)
-        end
-    end
-end
-
-function ThemeManager:CreateGroupBox(Tab)
-    assert(self.Library, "ThemeManager:CreateGroupBox -> Set ThemeManager.Library first")
-
-    return Tab:AddLeftGroupbox("Themes")
-end
-
-function ThemeManager:ApplyToTab(Tab)
-    local Groupbox = self:CreateGroupBox(Tab)
-    self:CreateThemeManager(Groupbox)
-end
-
-function ThemeManager:ApplyToGroupbox(Groupbox)
-    self:CreateThemeManager(Groupbox)
-end
-
-ThemeManager:BuildFolderTree()
-
-getgenv().ReworkedThemeManager = ThemeManager
-
+getgenv().LinoriaThemeManager = ThemeManager
 return ThemeManager
